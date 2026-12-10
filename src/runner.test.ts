@@ -400,7 +400,7 @@ describe('createAgentRunner', () => {
 
     it('passes the runner-level sandbox through to the adapter', async () => {
       const { adapter, runCalls } = createSandboxAdapter();
-      const sandbox = dockerSandbox({ image: 'node:22.24.0' });
+      const sandbox = dockerSandbox({ image: 'node:24.24.0' });
       const runner = createAgentRunner({ adapter, sandbox });
 
       await runner.runAgent({ prompt: 'sandboxed run' });
@@ -409,7 +409,7 @@ describe('createAgentRunner', () => {
       const runConfig = runCalls[0] as RunConfig;
       expect(runConfig.sandbox).toStrictEqual({
         type: 'docker',
-        image: 'node:22.24.0',
+        image: 'node:24.24.0',
       });
     });
 
@@ -417,18 +417,18 @@ describe('createAgentRunner', () => {
       const { adapter, runCalls } = createSandboxAdapter();
       const runner = createAgentRunner({
         adapter,
-        sandbox: dockerSandbox({ image: 'node:22.24.0' }),
+        sandbox: dockerSandbox({ image: 'node:24.24.0' }),
       });
 
       await runner.runAgent({
         prompt: 'sandboxed run',
-        sandbox: dockerSandbox({ image: 'node:24.24.0' }),
+        sandbox: dockerSandbox({ image: 'node:26.15.0' }),
       });
 
       const runConfig = runCalls[0] as RunConfig;
       expect(runConfig.sandbox).toStrictEqual({
         type: 'docker',
-        image: 'node:24.24.0',
+        image: 'node:26.15.0',
       });
     });
 
@@ -436,7 +436,7 @@ describe('createAgentRunner', () => {
       const { adapter, runCalls } = createSandboxAdapter();
       const runner = createAgentRunner({
         adapter,
-        sandbox: dockerSandbox({ image: 'node:22.24.0' }),
+        sandbox: dockerSandbox({ image: 'node:24.24.0' }),
       });
 
       await runner.runAgent({ prompt: 'sandboxed run', sandbox: false });
