@@ -6,7 +6,7 @@ This package wraps the Claude Agent SDK `query()` behind a provider adapter, nor
 
 ## Install
 
-Requires Node.js 22.23.4 or newer on the 22.x line, 24.22.1 or newer on the 24.x line, or Node.js 26.12.1 or newer. Node.js 20 is no longer supported. These minimums include the [October 2026 security fixes](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases).
+Requires Node.js 22.24.0 or newer on the 22.x line, 24.24.0 or newer on the 24.x line, or Node.js 26.15.0 or newer. Node.js 20 is no longer supported. These minimums include the [December 2026 security fixes](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases).
 
 ```bash
 npm install @metamask/agent-runner
@@ -105,7 +105,7 @@ const runner = createAgentRunner({
     tools: ['read', 'bash', 'edit', 'write'],
     maxTurns: 10,
   },
-  sandbox: { type: 'docker', image: 'node:22.23.4-bookworm' },
+  sandbox: { type: 'docker', image: 'node:22.24.0-bookworm' },
 });
 
 const result = await runner.runAgent({
@@ -380,7 +380,7 @@ import { createAgentRunner } from '@metamask/agent-runner';
 const runner = createAgentRunner({
   sandbox: {
     type: 'docker',
-    image: 'node:22.23.4-bookworm',
+    image: 'node:22.24.0-bookworm',
     workspace: {
       hostPath: process.cwd(),
       containerPath: '/workspace',
@@ -550,7 +550,7 @@ createAgentRunner({
   containers. Rootless Docker, Podman with a `docker` shim, and remote
   daemons via `DOCKER_HOST` all work as long as the CLI obeys.
 - The container image must include a supported, security-patched Node.js
-  runtime (22.23.4+ on 22.x, 24.22.1+ on 24.x, or 26.12.1+). The bridge installs the SDK via `npm`, so
+  runtime (22.24.0+ on 22.x, 24.24.0+ on 24.x, or 26.15.0+). The bridge installs the SDK via `npm`, so
   `npm` must also be available (override with `bridge.nodeCommand` /
   `bridge.npmCommand` if you ship a custom binary).
 - The bridge runs `npm install` on every fresh container by default. For
