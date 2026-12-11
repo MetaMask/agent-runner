@@ -1,5 +1,6 @@
 import { SandboxConfigurationError } from '../errors.js';
 import type {
+  BubblewrapSandboxConfig,
   DockerSandboxBridgeConfig,
   DockerSandboxConfig,
   DockerSandboxWorkspace,
@@ -10,8 +11,7 @@ import type {
  * Resolves the sandbox configuration for a single run by merging the
  * runner-level default with the per-run override.
  *
- * The runner currently only supports Docker sandboxes. Any
- * config declaring a `type` other than `'docker'` will throw
+ * Supported types are `docker` and `bubblewrap`. Any other `type` throws
  * {@link SandboxConfigurationError}.
  *
  * Semantics:
@@ -20,26 +20,58 @@ import type {
  *   is returned even when a default is present.
  * - If only one side is provided, a shallow clone of that side is returned
  *   so callers can safely mutate the result.
+ * - If the two sides declare different types, the run config replaces the
+ *   default entirely.
  * - Scalar fields on the run config replace those on the default.
  * - {@link DockerSandboxConfig.env} merges per-key. A `undefined` value in
  *   the run env deletes the key from the merged result so callers can
  *   mask runner-level defaults.
- * - Array-valued fields (`mounts`, `unsafeDockerArgs`, `setupCommands`)
- *   follow a replace-on-provide policy: when the run config provides the
- *   array, it replaces the default entirely.
+ * - Array-valued fields (`mounts`, `unsafeDockerArgs`, `setupCommands`,
+ *   `readWrite`, `readOnly`, `extraArgs`) follow a replace-on-provide
+ *   policy: when the run config provides the array, it replaces the
+ *   default entirely.
+ * - {@link BubblewrapSandboxConfig.mask} accumulates: per-run masks are
+ *   added to the runner-level masks so a run cannot unmask a path the
+ *   runner hides.
  * - {@link DockerSandboxConfig.workspace} is `false` when the run sets it
  *   to `false`, otherwise the two objects are shallow merged; the default
  *   is preserved when the run omits it.
  * - {@link DockerSandboxConfig.bridge} is shallow merged.
+ * - A resolved `bubblewrap` sandbox is rejected on platforms other than
+ *   Linux.
  *
  * @param defaultSandbox - Sandbox config attached to the runner.
  * @param runSandbox - Sandbox config provided for this specific run.
+ * @param platform - Host platform. Defaults to `process.platform`.
  * @returns The merged sandbox configuration, or `undefined` when disabled
  * or no configuration is provided.
  * @throws {SandboxConfigurationError} When either input declares an
- * unsupported sandbox `type`.
+ * unsupported sandbox `type`, or a bubblewrap sandbox is requested on a
+ * platform other than Linux.
  */
 export function resolveSandboxConfig(
+  defaultSandbox?: SandboxConfig | false,
+  runSandbox?: SandboxConfig | false,
+  platform: NodeJS.Platform = process.platform,
+): SandboxConfig | undefined {
+  const resolved = mergeSandboxConfigs(defaultSandbox, runSandbox);
+  if (resolved?.type === 'bubblewrap' && platform !== 'linux') {
+    throw new SandboxConfigurationError(
+      `The bubblewrap sandbox is only supported on Linux (current platform: ${platform}).`,
+    );
+  }
+  return resolved;
+}
+
+/**
+ * Merges the runner-level and per-run sandbox configs following the rules
+ * documented on {@link resolveSandboxConfig}.
+ *
+ * @param defaultSandbox - Sandbox config attached to the runner.
+ * @param runSandbox - Sandbox config provided for this specific run.
+ * @returns The merged sandbox configuration, or `undefined`.
+ */
+function mergeSandboxConfigs(
   defaultSandbox?: SandboxConfig | false,
   runSandbox?: SandboxConfig | false,
 ): SandboxConfig | undefined {
@@ -53,10 +85,6 @@ export function resolveSandboxConfig(
 
   const base = defaultSandbox === false ? undefined : defaultSandbox;
 
-  if (!base && !runSandbox) {
-    return undefined;
-  }
-
   if (base) {
     assertSupportedType(base);
   }
@@ -64,34 +92,121 @@ export function resolveSandboxConfig(
     assertSupportedType(runSandbox);
   }
 
-  if (!base && runSandbox) {
-    return cloneDockerSandbox(runSandbox);
+  if (runSandbox && base?.type !== runSandbox.type) {
+    return cloneSandbox(runSandbox);
   }
 
-  if (base && !runSandbox) {
-    return cloneDockerSandbox(base);
+  if (!runSandbox) {
+    return base ? cloneSandbox(base) : undefined;
   }
 
-  // Both sides defined and non-`false`.
-  return mergeDockerSandbox(
-    base as DockerSandboxConfig,
-    runSandbox as DockerSandboxConfig,
-  );
+  // Both sides defined, non-`false`, and of the same type.
+  if (runSandbox.type === 'bubblewrap') {
+    return mergeBubblewrapSandbox(base as BubblewrapSandboxConfig, runSandbox);
+  }
+  return mergeDockerSandbox(base as DockerSandboxConfig, runSandbox);
 }
 
 /**
  * Validates that the provided sandbox config has a supported `type`.
  *
  * @param config - The sandbox config to validate.
- * @throws {SandboxConfigurationError} When the type is not `docker`.
+ * @throws {SandboxConfigurationError} When the type is not supported.
  */
 function assertSupportedType(config: SandboxConfig): void {
-  if (config.type !== 'docker') {
+  if (config.type !== 'docker' && config.type !== 'bubblewrap') {
     const unknownType = (config as UnknownTypedConfig).type;
     throw new SandboxConfigurationError(
       `Unsupported sandbox type: ${String(unknownType)}`,
     );
   }
+}
+
+/**
+ * Clones a sandbox config of any supported type.
+ *
+ * @param config - The sandbox config to clone.
+ * @returns A new config carrying the same field values.
+ */
+function cloneSandbox(config: SandboxConfig): SandboxConfig {
+  return config.type === 'bubblewrap'
+    ? cloneBubblewrapSandbox(config)
+    : cloneDockerSandbox(config);
+}
+
+/**
+ * Produces a shallow clone of a bubblewrap sandbox config.
+ *
+ * @param config - The bubblewrap sandbox config to clone.
+ * @returns A new bubblewrap sandbox config carrying the same field values.
+ */
+function cloneBubblewrapSandbox(
+  config: BubblewrapSandboxConfig,
+): BubblewrapSandboxConfig {
+  return mergeBubblewrapSandbox({ type: 'bubblewrap' }, config);
+}
+
+/**
+ * Merges two bubblewrap sandbox configs following the rules documented on
+ * {@link resolveSandboxConfig}.
+ *
+ * @param base - Runner-level default sandbox config.
+ * @param override - Per-run sandbox config providing overrides.
+ * @returns A freshly allocated merged bubblewrap sandbox config.
+ */
+function mergeBubblewrapSandbox(
+  base: BubblewrapSandboxConfig,
+  override: BubblewrapSandboxConfig,
+): BubblewrapSandboxConfig {
+  const merged: BubblewrapSandboxConfig = { type: 'bubblewrap' };
+
+  const readWrite = pickArray(base.readWrite, override.readWrite);
+  if (readWrite !== undefined) {
+    merged.readWrite = readWrite;
+  }
+
+  const readOnly = pickArray(base.readOnly, override.readOnly);
+  if (readOnly !== undefined) {
+    merged.readOnly = readOnly;
+  }
+
+  if (base.mask !== undefined || override.mask !== undefined) {
+    merged.mask = [
+      ...new Set([...(base.mask ?? []), ...(override.mask ?? [])]),
+    ];
+  }
+
+  const extraArgs = pickArray(base.extraArgs, override.extraArgs);
+  if (extraArgs !== undefined) {
+    merged.extraArgs = extraArgs;
+  }
+
+  const home = override.home ?? base.home;
+  if (home !== undefined) {
+    merged.home = home;
+  }
+
+  const uid = override.uid ?? base.uid;
+  if (uid !== undefined) {
+    merged.uid = uid;
+  }
+
+  const gid = override.gid ?? base.gid;
+  if (gid !== undefined) {
+    merged.gid = gid;
+  }
+
+  const shareNetwork = override.shareNetwork ?? base.shareNetwork;
+  if (shareNetwork !== undefined) {
+    merged.shareNetwork = shareNetwork;
+  }
+
+  const bwrapPath = override.bwrapPath ?? base.bwrapPath;
+  if (bwrapPath !== undefined) {
+    merged.bwrapPath = bwrapPath;
+  }
+
+  return merged;
 }
 
 /**

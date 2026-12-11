@@ -2,13 +2,33 @@ import { describe, expect, it } from 'vitest';
 
 import { SandboxConfigurationError } from '../errors.js';
 import { resolveSandboxConfig } from './config.js';
-import type { DockerSandboxConfig, SandboxConfig } from './types.js';
+import type {
+  BubblewrapSandboxConfig,
+  DockerSandboxConfig,
+  SandboxConfig,
+} from './types.js';
+
+/**
+ * Resolves Docker sandbox configs and narrows the result for assertions.
+ *
+ * @param defaultSandbox - Runner-level config.
+ * @param runSandbox - Per-run config.
+ * @returns The resolved Docker config, or `undefined`.
+ */
+function resolveDockerSandbox(
+  defaultSandbox?: DockerSandboxConfig | false,
+  runSandbox?: DockerSandboxConfig | false,
+): DockerSandboxConfig | undefined {
+  return resolveSandboxConfig(defaultSandbox, runSandbox) as
+    | DockerSandboxConfig
+    | undefined;
+}
 
 describe('resolveSandboxConfig', () => {
   describe('disable / pass-through', () => {
     it('returns undefined when neither side is provided', () => {
-      expect(resolveSandboxConfig()).toBeUndefined();
-      expect(resolveSandboxConfig(undefined, undefined)).toBeUndefined();
+      expect(resolveDockerSandbox()).toBeUndefined();
+      expect(resolveDockerSandbox(undefined, undefined)).toBeUndefined();
     });
 
     it('returns undefined when run config disables the sandbox', () => {
@@ -17,11 +37,11 @@ describe('resolveSandboxConfig', () => {
         image: 'example:latest',
       };
 
-      expect(resolveSandboxConfig(defaultSandbox, false)).toBeUndefined();
+      expect(resolveDockerSandbox(defaultSandbox, false)).toBeUndefined();
     });
 
     it('returns undefined when the default disables and no run override is given', () => {
-      expect(resolveSandboxConfig(false)).toBeUndefined();
+      expect(resolveDockerSandbox(false)).toBeUndefined();
     });
 
     it('returns a clone of the run config when the default disables sandboxing', () => {
@@ -30,7 +50,7 @@ describe('resolveSandboxConfig', () => {
         image: 'override:latest',
       };
 
-      const resolved = resolveSandboxConfig(false, runSandbox);
+      const resolved = resolveDockerSandbox(false, runSandbox);
 
       expect(resolved).toStrictEqual(runSandbox);
       expect(resolved).not.toBe(runSandbox);
@@ -54,7 +74,7 @@ describe('resolveSandboxConfig', () => {
         workspace: { hostPath: '/host' },
       };
 
-      const resolved = resolveSandboxConfig(defaultSandbox);
+      const resolved = resolveDockerSandbox(defaultSandbox);
 
       expect(resolved).toStrictEqual(defaultSandbox);
       expect(resolved).not.toBe(defaultSandbox);
@@ -75,7 +95,7 @@ describe('resolveSandboxConfig', () => {
         unsafeDockerArgs: ['--cap-add=NET_ADMIN'],
       };
 
-      const resolved = resolveSandboxConfig(undefined, runSandbox);
+      const resolved = resolveDockerSandbox(undefined, runSandbox);
 
       expect(resolved).toStrictEqual(runSandbox);
       expect(resolved).not.toBe(runSandbox);
@@ -102,7 +122,7 @@ describe('resolveSandboxConfig', () => {
         cleanup: 'never',
       };
 
-      const resolved = resolveSandboxConfig(defaultSandbox, runSandbox);
+      const resolved = resolveDockerSandbox(defaultSandbox, runSandbox);
 
       expect(resolved).toMatchObject({
         type: 'docker',
@@ -118,7 +138,7 @@ describe('resolveSandboxConfig', () => {
     });
 
     it('preserves runner-level memory and envFile when no run config is given', () => {
-      const resolved = resolveSandboxConfig({
+      const resolved = resolveDockerSandbox({
         type: 'docker',
         memory: '4g',
         envFile: '/host/runner.env',
@@ -132,7 +152,7 @@ describe('resolveSandboxConfig', () => {
     });
 
     it('lets per-run memory and envFile override runner-level values', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         { type: 'docker', memory: '2g', envFile: '/host/runner.env' },
         { type: 'docker', memory: '8g', envFile: '/host/run.env' },
       );
@@ -147,7 +167,7 @@ describe('resolveSandboxConfig', () => {
 
   describe('env merging', () => {
     it('merges env per-key with override winning', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         {
           type: 'docker',
           env: { FOO: 'base', SHARED: 'base' },
@@ -166,7 +186,7 @@ describe('resolveSandboxConfig', () => {
     });
 
     it('deletes a default env key when the run sets it to undefined', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         { type: 'docker', env: { FOO: 'base', BAR: 'base' } },
         { type: 'docker', env: { FOO: undefined } },
       );
@@ -178,7 +198,7 @@ describe('resolveSandboxConfig', () => {
 
   describe('array fields', () => {
     it('replaces mounts when the run config provides them', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         {
           type: 'docker',
           mounts: [{ hostPath: '/a', containerPath: '/a' }],
@@ -197,7 +217,7 @@ describe('resolveSandboxConfig', () => {
     it('preserves default mounts when the run config omits them', () => {
       const defaultMounts = [{ hostPath: '/a', containerPath: '/a' }];
 
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         { type: 'docker', mounts: defaultMounts },
         { type: 'docker', image: 'something:latest' },
       );
@@ -207,7 +227,7 @@ describe('resolveSandboxConfig', () => {
     });
 
     it('replaces setupCommands and unsafeDockerArgs on the run side', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         {
           type: 'docker',
           setupCommands: ['default-setup.sh'],
@@ -225,25 +245,25 @@ describe('resolveSandboxConfig', () => {
     });
 
     it('supports forwardEnv replacement, false disable, and default fallback', () => {
-      const replaced = resolveSandboxConfig(
+      const replaced = resolveDockerSandbox(
         { type: 'docker', forwardEnv: ['A', 'B'] },
         { type: 'docker', forwardEnv: ['C'] },
       );
       expect(replaced?.forwardEnv).toStrictEqual(['C']);
 
-      const disabled = resolveSandboxConfig(
+      const disabled = resolveDockerSandbox(
         { type: 'docker', forwardEnv: ['A'] },
         { type: 'docker', forwardEnv: false },
       );
       expect(disabled?.forwardEnv).toBe(false);
 
-      const inherited = resolveSandboxConfig(
+      const inherited = resolveDockerSandbox(
         { type: 'docker', forwardEnv: ['A'] },
         { type: 'docker' },
       );
       expect(inherited?.forwardEnv).toStrictEqual(['A']);
 
-      const fromFalseDefault = resolveSandboxConfig(
+      const fromFalseDefault = resolveDockerSandbox(
         { type: 'docker', forwardEnv: false },
         { type: 'docker' },
       );
@@ -253,7 +273,7 @@ describe('resolveSandboxConfig', () => {
 
   describe('workspace merging', () => {
     it('shallow-merges workspace objects', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         {
           type: 'docker',
           workspace: { hostPath: '/host', containerPath: '/workspace' },
@@ -272,7 +292,7 @@ describe('resolveSandboxConfig', () => {
     });
 
     it('disables workspace when the run sets it to false', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         { type: 'docker', workspace: { hostPath: '/host' } },
         { type: 'docker', workspace: false },
       );
@@ -282,7 +302,7 @@ describe('resolveSandboxConfig', () => {
 
     it('preserves the default workspace when the run omits it', () => {
       const defaultWorkspace = { hostPath: '/host' };
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         { type: 'docker', workspace: defaultWorkspace },
         { type: 'docker', image: 'override:latest' },
       );
@@ -292,7 +312,7 @@ describe('resolveSandboxConfig', () => {
     });
 
     it('clones the run workspace when the default disables it', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         { type: 'docker', workspace: false },
         { type: 'docker', workspace: { hostPath: '/host' } },
       );
@@ -301,7 +321,7 @@ describe('resolveSandboxConfig', () => {
     });
 
     it('keeps workspace disabled when the default sets false and the run omits it', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         { type: 'docker', image: 'd', workspace: false },
         { type: 'docker', image: 'r' },
       );
@@ -310,7 +330,7 @@ describe('resolveSandboxConfig', () => {
     });
 
     it('uses the run workspace when the default omits it', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         { type: 'docker', image: 'd' },
         { type: 'docker', workspace: { hostPath: '/from-run' } },
       );
@@ -321,7 +341,7 @@ describe('resolveSandboxConfig', () => {
 
   describe('bridge merging', () => {
     it('shallow-merges bridge config with override winning', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         {
           type: 'docker',
           bridge: {
@@ -345,7 +365,7 @@ describe('resolveSandboxConfig', () => {
     });
 
     it('keeps base bridge when the run omits it', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         { type: 'docker', bridge: { install: true } },
         { type: 'docker', image: 'r' },
       );
@@ -354,7 +374,7 @@ describe('resolveSandboxConfig', () => {
     });
 
     it('uses run bridge when the default omits it', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         { type: 'docker', image: 'd' },
         { type: 'docker', bridge: { nodeCommand: 'node' } },
       );
@@ -365,7 +385,7 @@ describe('resolveSandboxConfig', () => {
 
   describe('env without override', () => {
     it('keeps base env when the run omits env', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         { type: 'docker', env: { FOO: 'base' } },
         { type: 'docker', image: 'r' },
       );
@@ -374,7 +394,7 @@ describe('resolveSandboxConfig', () => {
     });
 
     it('uses run env when the base omits env', () => {
-      const resolved = resolveSandboxConfig(
+      const resolved = resolveDockerSandbox(
         { type: 'docker', image: 'd' },
         { type: 'docker', env: { BAR: 'run' } },
       );
@@ -404,7 +424,7 @@ describe('resolveSandboxConfig', () => {
       const defaultSnapshot = structuredClone(defaultSandbox);
       const runSnapshot = structuredClone(runSandbox);
 
-      const resolved = resolveSandboxConfig(defaultSandbox, runSandbox);
+      const resolved = resolveDockerSandbox(defaultSandbox, runSandbox);
       // Test data above guarantees these merged fields are present.
       const mergedMounts = resolved?.mounts as Exclude<
         DockerSandboxConfig['mounts'],
@@ -450,5 +470,132 @@ describe('resolveSandboxConfig', () => {
         SandboxConfigurationError,
       );
     });
+  });
+
+  describe('bubblewrap', () => {
+    const linux = 'linux' as const;
+
+    it('clones a bubblewrap default without sharing arrays', () => {
+      const defaultSandbox: BubblewrapSandboxConfig = {
+        type: 'bubblewrap',
+        readWrite: ['/work'],
+        readOnly: ['/work/.git'],
+        mask: ['/root'],
+        home: '/state/home',
+        uid: 1001,
+        gid: 1002,
+        shareNetwork: false,
+        extraArgs: ['--hostname', 'agent'],
+        bwrapPath: '/usr/bin/bwrap',
+      };
+
+      const resolved = resolveSandboxConfig(
+        defaultSandbox,
+        undefined,
+        linux,
+      ) as BubblewrapSandboxConfig;
+
+      expect(resolved).toStrictEqual(defaultSandbox);
+      expect(resolved.readWrite).not.toBe(defaultSandbox.readWrite);
+      expect(resolved.readOnly).not.toBe(defaultSandbox.readOnly);
+      expect(resolved.mask).not.toBe(defaultSandbox.mask);
+      expect(resolved.extraArgs).not.toBe(defaultSandbox.extraArgs);
+    });
+
+    it('returns a minimal config unchanged', () => {
+      expect(
+        resolveSandboxConfig(undefined, { type: 'bubblewrap' }, linux),
+      ).toStrictEqual({ type: 'bubblewrap' });
+    });
+
+    it('replaces scalars and arrays but accumulates masks', () => {
+      const resolved = resolveSandboxConfig(
+        {
+          type: 'bubblewrap',
+          readWrite: ['/a'],
+          readOnly: ['/a/ro'],
+          mask: ['/root', '/secrets'],
+          extraArgs: ['--x'],
+          uid: 1,
+          shareNetwork: true,
+          bwrapPath: '/usr/bin/bwrap',
+          home: '/home-a',
+        },
+        {
+          type: 'bubblewrap',
+          readWrite: ['/b'],
+          mask: ['/secrets', '/run/identity'],
+          uid: 2,
+          gid: 3,
+          shareNetwork: false,
+        },
+        linux,
+      );
+
+      expect(resolved).toStrictEqual({
+        type: 'bubblewrap',
+        readWrite: ['/b'],
+        readOnly: ['/a/ro'],
+        mask: ['/root', '/secrets', '/run/identity'],
+        extraArgs: ['--x'],
+        home: '/home-a',
+        uid: 2,
+        gid: 3,
+        shareNetwork: false,
+        bwrapPath: '/usr/bin/bwrap',
+      });
+    });
+
+    it('lets a run of a different type replace the default', () => {
+      expect(
+        resolveSandboxConfig(
+          { type: 'docker', image: 'x' },
+          { type: 'bubblewrap', mask: ['/root'] },
+          linux,
+        ),
+      ).toStrictEqual({ type: 'bubblewrap', mask: ['/root'] });
+
+      expect(
+        resolveSandboxConfig(
+          { type: 'bubblewrap', mask: ['/root'] },
+          { type: 'docker', image: 'x' },
+          'darwin',
+        ),
+      ).toStrictEqual({ type: 'docker', image: 'x' });
+    });
+
+    it('disables a bubblewrap default with `false`', () => {
+      expect(
+        resolveSandboxConfig({ type: 'bubblewrap' }, false, 'darwin'),
+      ).toBeUndefined();
+    });
+
+    it('rejects bubblewrap on platforms other than Linux', () => {
+      expect(() =>
+        resolveSandboxConfig({ type: 'bubblewrap' }, undefined, 'darwin'),
+      ).toThrow(
+        new SandboxConfigurationError(
+          'The bubblewrap sandbox is only supported on Linux (current platform: darwin).',
+        ),
+      );
+    });
+
+    it.runIf(process.platform !== 'linux')(
+      'rejects bubblewrap on this non-Linux host by default',
+      () => {
+        expect(() => resolveSandboxConfig({ type: 'bubblewrap' })).toThrow(
+          SandboxConfigurationError,
+        );
+      },
+    );
+
+    it.runIf(process.platform === 'linux')(
+      'accepts bubblewrap on this Linux host by default',
+      () => {
+        expect(resolveSandboxConfig({ type: 'bubblewrap' })).toStrictEqual({
+          type: 'bubblewrap',
+        });
+      },
+    );
   });
 });
