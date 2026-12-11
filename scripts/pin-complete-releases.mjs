@@ -18,6 +18,10 @@ import semver from 'semver';
 
 const REGISTRY = 'https://registry.npmjs.org';
 
+// npm package names: an optional `@scope/` and a name, both lowercase
+// URL-safe characters with no further slashes.
+const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/u;
+
 /**
  * Reads a Yarn configuration value.
  *
@@ -83,11 +87,18 @@ function findPackagesWithOptionalDependencies(lockfile) {
 /**
  * Fetches a package document from the npm registry.
  *
- * @param {string} name - Package name.
+ * @param {string} name - Package name read from `yarn.lock` or the registry.
  * @returns {Promise<any>} The package document.
  */
 async function fetchPackument(name) {
-  const response = await fetch(`${REGISTRY}/${name.replace('/', '%2F')}`);
+  // The name comes from files and registry data, so validate it before it
+  // becomes part of a URL: it must stay a single package path on the
+  // registry, with no extra path segments, query, or fragment.
+  if (!PACKAGE_NAME.test(name)) {
+    throw new Error(`Refusing to fetch invalid package name: ${name}`);
+  }
+  const url = new URL(`/${encodeURIComponent(name)}`, REGISTRY);
+  const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`Failed to fetch ${name}: HTTP ${response.status}`);
   }
