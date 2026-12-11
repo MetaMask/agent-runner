@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  BubblewrapSandboxError,
+  SandboxConfigurationError,
+} from '../errors.js';
 import type { DockerSandboxConfig } from '../types.js';
 import { createClaudeAdapter } from './claude-adapter.js';
 
@@ -28,6 +32,16 @@ vi.mock('../sandbox/docker/lifecycle.js', () => ({
 
 vi.mock('../sandbox/docker/bridge.js', () => ({
   runDockerClaudeBridge: sandboxMocks.runDockerClaudeBridge,
+}));
+
+const bubblewrapMocks = vi.hoisted(() => ({
+  prepareBubblewrapSandbox: vi.fn(),
+  createBubblewrapSpawner: vi.fn(),
+}));
+
+vi.mock('../sandbox/bubblewrap/launcher.js', () => ({
+  prepareBubblewrapSandbox: bubblewrapMocks.prepareBubblewrapSandbox,
+  createBubblewrapSpawner: bubblewrapMocks.createBubblewrapSpawner,
 }));
 
 /** Generic Claude SDK message shape used by adapter tests. */
@@ -674,9 +688,11 @@ describe('createClaudeAdapter', () => {
       sandboxMocks.createDefaultDockerCommandRunner.mockReturnValue(fakeRunner);
     });
 
-    it('declares Docker sandbox support via capabilities', () => {
+    it('declares Docker and bubblewrap sandbox support via capabilities', () => {
       const adapter = createClaudeAdapter();
-      expect(adapter.capabilities).toStrictEqual({ sandboxes: ['docker'] });
+      expect(adapter.capabilities).toStrictEqual({
+        sandboxes: ['docker', 'bubblewrap'],
+      });
     });
 
     it('defaults to isolated settingSources', () => {
@@ -1055,6 +1071,191 @@ describe('createClaudeAdapter', () => {
           raw: assistant,
         },
       ]);
+    });
+  });
+
+  describe('bubblewrap sandbox path', () => {
+    const plan = { bwrapPath: '/usr/bin/bwrap', argsInput: {} };
+
+    /**
+     * Builds a spawner mock.
+     *
+     * @param failure - Failure the spawner reports.
+     * @returns The spawner mock.
+     */
+    const makeSpawner = (
+      failure?: Error,
+    ): {
+      spawn: ReturnType<typeof vi.fn>;
+      getFailure: ReturnType<typeof vi.fn>;
+    } => ({
+      spawn: vi.fn(),
+      getFailure: vi.fn(() => failure),
+    });
+
+    /**
+     * Runs the adapter with a bubblewrap sandbox and collects messages.
+     *
+     * @param options - Claude options.
+     * @returns Translated messages.
+     */
+    const runBubblewrap = async (
+      options: Record<string, unknown> = {},
+    ): Promise<unknown[]> => {
+      const translated: unknown[] = [];
+      for await (const message of createClaudeAdapter().run({
+        prompt: 'sandboxed',
+        options,
+        sandbox: { type: 'bubblewrap', readWrite: ['.'], mask: ['/root'] },
+      })) {
+        translated.push(message);
+      }
+      return translated;
+    };
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      bubblewrapMocks.prepareBubblewrapSandbox.mockResolvedValue(plan);
+    });
+
+    it('runs the SDK in-process with a sandboxed spawn function', async () => {
+      const spawner = makeSpawner();
+      bubblewrapMocks.createBubblewrapSpawner.mockReturnValueOnce(spawner);
+      const init = { type: 'system', subtype: 'init', session_id: 's1' };
+      claudeMocks.query.mockReturnValueOnce(yieldMessages([init]));
+      const stderr = vi.fn();
+      const hooks = { PreToolUse: [] };
+
+      const translated = await runBubblewrap({
+        cwd: '/work/repo',
+        stderr,
+        hooks,
+        pathToClaudeCodeExecutable: '/opt/cli.js',
+      });
+
+      expect(translated).toStrictEqual([
+        { type: 'init', sessionId: 's1', raw: init },
+      ]);
+      expect(bubblewrapMocks.prepareBubblewrapSandbox).toHaveBeenCalledWith(
+        expect.objectContaining({
+          readWrite: ['/work/repo'],
+          mask: ['/root'],
+          shareNetwork: true,
+        }),
+        { cwd: '/work/repo' },
+      );
+      expect(bubblewrapMocks.createBubblewrapSpawner).toHaveBeenCalledWith(
+        plan,
+        { stderr, pathToClaudeCodeExecutable: '/opt/cli.js' },
+      );
+      expect(claudeMocks.query).toHaveBeenCalledWith({
+        prompt: 'sandboxed',
+        options: {
+          cwd: '/work/repo',
+          stderr,
+          hooks,
+          pathToClaudeCodeExecutable: '/opt/cli.js',
+          spawnClaudeCodeProcess: spawner.spawn,
+        },
+      });
+      expect(sandboxMocks.createDockerSandbox).not.toHaveBeenCalled();
+    });
+
+    it('uses the process cwd when options.cwd is not set', async () => {
+      bubblewrapMocks.createBubblewrapSpawner.mockReturnValueOnce(
+        makeSpawner(),
+      );
+      claudeMocks.query.mockReturnValueOnce(yieldMessages([]));
+
+      await runBubblewrap();
+
+      expect(bubblewrapMocks.prepareBubblewrapSandbox).toHaveBeenCalledWith(
+        expect.anything(),
+        { cwd: process.cwd() },
+      );
+    });
+
+    it('rejects a caller-supplied spawnClaudeCodeProcess', async () => {
+      await expect(
+        runBubblewrap({ spawnClaudeCodeProcess: vi.fn() }),
+      ).rejects.toThrow(SandboxConfigurationError);
+      expect(bubblewrapMocks.prepareBubblewrapSandbox).not.toHaveBeenCalled();
+      expect(claudeMocks.query).not.toHaveBeenCalled();
+    });
+
+    it('never runs the SDK when the sandbox cannot start', async () => {
+      bubblewrapMocks.prepareBubblewrapSandbox.mockRejectedValueOnce(
+        new BubblewrapSandboxError('bwrap missing'),
+      );
+
+      await expect(runBubblewrap()).rejects.toThrow(BubblewrapSandboxError);
+      expect(claudeMocks.query).not.toHaveBeenCalled();
+    });
+
+    it('reports a sandbox failure recorded by the spawner', async () => {
+      const failure = new BubblewrapSandboxError('bwrap: mount failed');
+      bubblewrapMocks.createBubblewrapSpawner.mockReturnValueOnce(
+        makeSpawner(failure),
+      );
+      const sdkError = new Error('Claude Code process exited with code 1');
+      claudeMocks.query.mockReturnValueOnce(
+        (async function* (): AsyncGenerator<SdkMessage> {
+          yield* [];
+          throw sdkError;
+        })(),
+      );
+
+      const promise = runBubblewrap();
+
+      await expect(promise).rejects.toThrow(
+        new BubblewrapSandboxError('bwrap: mount failed'),
+      );
+      await expect(promise).rejects.toHaveProperty('cause', sdkError);
+    });
+
+    it('rethrows configuration failures recorded by the spawner', async () => {
+      const failure = new SandboxConfigurationError('hidden by mask');
+      bubblewrapMocks.createBubblewrapSpawner.mockReturnValueOnce(
+        makeSpawner(failure),
+      );
+      claudeMocks.query.mockReturnValueOnce(
+        (async function* (): AsyncGenerator<SdkMessage> {
+          yield* [];
+          throw new Error('spawn failed');
+        })(),
+      );
+
+      await expect(runBubblewrap()).rejects.toBe(failure);
+    });
+
+    it('rethrows SDK errors when the sandbox did not fail', async () => {
+      bubblewrapMocks.createBubblewrapSpawner.mockReturnValueOnce(
+        makeSpawner(),
+      );
+      const sdkError = new Error('model refused');
+      claudeMocks.query.mockReturnValueOnce(
+        (async function* (): AsyncGenerator<SdkMessage> {
+          yield* [];
+          throw sdkError;
+        })(),
+      );
+
+      await expect(runBubblewrap()).rejects.toBe(sdkError);
+    });
+
+    it('rethrows a spawner failure that is the thrown error itself', async () => {
+      const failure = new BubblewrapSandboxError('not found');
+      bubblewrapMocks.createBubblewrapSpawner.mockReturnValueOnce(
+        makeSpawner(failure),
+      );
+      claudeMocks.query.mockReturnValueOnce(
+        (async function* (): AsyncGenerator<SdkMessage> {
+          yield* [];
+          throw failure;
+        })(),
+      );
+
+      await expect(runBubblewrap()).rejects.toBe(failure);
     });
   });
 });

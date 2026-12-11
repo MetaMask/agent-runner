@@ -156,7 +156,9 @@ export async function executeJudge<
   validateJudgeConfig(config);
   const scrub = createCredentialScrubber({
     ...process.env,
-    ...structured?.sandbox?.env,
+    ...(structured?.sandbox?.type === 'docker'
+      ? structured.sandbox.env
+      : undefined),
   });
   const transcript = formatTranscript(scrubCredentials(runResult, scrub));
   const userPrompt = buildJudgePrompt(

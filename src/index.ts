@@ -15,6 +15,7 @@ export { formatMessage } from './formatter.js';
 export { createAgentRunner } from './runner.js';
 export {
   AgentRunnerError,
+  BubblewrapSandboxError,
   DockerSandboxError,
   DockerSandboxProtocolError,
   JudgeError,
@@ -23,6 +24,9 @@ export {
   TelemetryConfigurationError,
 } from './errors.js';
 export {
+  DEFAULT_BUBBLEWRAP_SANDBOX_GID,
+  DEFAULT_BUBBLEWRAP_SANDBOX_HOME,
+  DEFAULT_BUBBLEWRAP_SANDBOX_UID,
   DEFAULT_DOCKER_SANDBOX_FORWARD_ENV,
   DEFAULT_DOCKER_SANDBOX_IMAGE,
   DEFAULT_DOCKER_SANDBOX_WORKSPACE_PATH,
@@ -34,6 +38,7 @@ export type {
   AgentRunTelemetryAttributes,
   AgentRunner,
   AgentRunnerConfig,
+  BubblewrapSandboxConfig,
   DockerSandboxBridgeConfig,
   DockerSandboxCleanupPolicy,
   DockerSandboxConfig,

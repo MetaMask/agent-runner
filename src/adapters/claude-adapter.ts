@@ -1,5 +1,15 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import path from 'node:path';
 
+import {
+  BubblewrapSandboxError,
+  SandboxConfigurationError,
+} from '../errors.js';
+import {
+  createBubblewrapSpawner,
+  prepareBubblewrapSandbox,
+} from '../sandbox/bubblewrap/launcher.js';
+import { normalizeBubblewrapSandboxConfig } from '../sandbox/bubblewrap/options.js';
 import { runDockerClaudeBridge } from '../sandbox/docker/bridge.js';
 import { createDefaultDockerCommandRunner } from '../sandbox/docker/command-runner.js';
 import { createDockerSandbox } from '../sandbox/docker/lifecycle.js';
@@ -10,10 +20,10 @@ import {
 import { shouldCloseSandbox } from '../sandbox/docker/utils.js';
 import type {
   AgentMessage,
+  BubblewrapSandboxConfig,
   DockerSandboxConfig,
   ProviderAdapter,
   RunConfig,
-  SandboxConfig,
 } from '../types.js';
 import { translateClaudeSdkMessages } from './claude-message-translator.js';
 
@@ -30,6 +40,10 @@ import { translateClaudeSdkMessages } from './claude-message-translator.js';
  *   streams the in-container SDK messages back through
  *   {@link translateClaudeSdkMessages}. The container is removed
  *   according to the configured cleanup policy.
+ * - **Bubblewrap sandbox**: when {@link RunConfig.sandbox} declares a
+ *   `bubblewrap` runtime, the SDK runs in-process as in the direct path,
+ *   but the Claude Code CLI subprocess is spawned inside `bwrap` through
+ *   the SDK's `spawnClaudeCodeProcess` option.
  *
  * @returns The Claude provider adapter.
  */
@@ -39,7 +53,7 @@ export function createClaudeAdapter(): ProviderAdapter {
     // Isolated settings by default so the SDK does not read user or project
     // configuration files unless a caller opts in via run options.
     defaultOptions: { settingSources: [] },
-    capabilities: { sandboxes: ['docker'] },
+    capabilities: { sandboxes: ['docker', 'bubblewrap'] },
     /**
      * Describes the Claude run for telemetry.
      *
@@ -71,6 +85,11 @@ export function createClaudeAdapter(): ProviderAdapter {
         return;
       }
 
+      if (config.sandbox.type === 'bubblewrap') {
+        yield* runWithBubblewrap(config, config.sandbox);
+        return;
+      }
+
       yield* runWithSandbox(config, config.sandbox);
     },
   };
@@ -90,14 +109,13 @@ export function createClaudeAdapter(): ProviderAdapter {
  * - `never`: the container is never removed by the adapter.
  *
  * @param config - The run configuration for the Claude query.
- * @param sandbox - The resolved sandbox configuration.
+ * @param dockerSandbox - The resolved Docker sandbox configuration.
  * @yields Translated agent messages from the SDK response stream.
  */
 async function* runWithSandbox(
   config: RunConfig,
-  sandbox: SandboxConfig,
+  dockerSandbox: DockerSandboxConfig,
 ): AsyncGenerator<AgentMessage> {
-  const dockerSandbox: DockerSandboxConfig = sandbox;
   const hostCwd =
     typeof config.options.cwd === 'string' ? config.options.cwd : process.cwd();
 
@@ -174,5 +192,60 @@ async function* runWithSandbox(
   }
   if (closeFailed) {
     throw closeError;
+  }
+}
+
+/**
+ * Runs the Claude SDK in-process with the Claude Code CLI subprocess
+ * wrapped in a bubblewrap sandbox.
+ *
+ * The sandbox is checked before the query starts. Any failure to start
+ * `bwrap` surfaces as {@link BubblewrapSandboxError}; the run never falls
+ * back to an unwrapped process.
+ *
+ * @param config - The run configuration for the Claude query.
+ * @param sandbox - The resolved bubblewrap sandbox configuration.
+ * @yields Translated agent messages from the SDK response stream.
+ */
+async function* runWithBubblewrap(
+  config: RunConfig,
+  sandbox: BubblewrapSandboxConfig,
+): AsyncGenerator<AgentMessage> {
+  if (config.options.spawnClaudeCodeProcess !== undefined) {
+    throw new SandboxConfigurationError(
+      'The bubblewrap sandbox cannot be combined with a custom `spawnClaudeCodeProcess` option.',
+    );
+  }
+
+  const hostCwd =
+    typeof config.options.cwd === 'string' ? config.options.cwd : process.cwd();
+  const normalized = normalizeBubblewrapSandboxConfig(sandbox, { hostCwd });
+  const plan = await prepareBubblewrapSandbox(normalized, {
+    cwd: path.resolve(hostCwd),
+  });
+  const spawner = createBubblewrapSpawner(plan, {
+    stderr: config.options.stderr,
+    pathToClaudeCodeExecutable: config.options.pathToClaudeCodeExecutable,
+  });
+
+  try {
+    yield* translateClaudeSdkMessages(
+      query({
+        prompt: config.prompt,
+        options: {
+          ...config.options,
+          spawnClaudeCodeProcess: spawner.spawn,
+        },
+      }),
+    );
+  } catch (cause) {
+    const failure = spawner.getFailure();
+    if (failure === undefined || failure === cause) {
+      throw cause;
+    }
+    if (failure instanceof BubblewrapSandboxError) {
+      throw new BubblewrapSandboxError(failure.message, { cause });
+    }
+    throw failure;
   }
 }

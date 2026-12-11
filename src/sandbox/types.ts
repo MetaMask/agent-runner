@@ -221,10 +221,105 @@ export type DockerSandboxConfig = {
 };
 
 /**
- * Union of all supported sandbox configurations.
- *
- * The runner currently only supports Docker sandboxes. The
- * discriminant on `type` is reserved for future expansion, but custom
- * runtimes cannot be added without changing core runner types.
+ * Default `HOME` inside a bubblewrap sandbox when
+ * {@link BubblewrapSandboxConfig.home} is not set. It is a fresh tmpfs
+ * mounted under the sandbox's private `/tmp`, so nothing written there
+ * reaches the host or survives the run.
  */
-export type SandboxConfig = DockerSandboxConfig;
+export const DEFAULT_BUBBLEWRAP_SANDBOX_HOME = '/tmp/agent-home';
+
+/**
+ * User ID the agent runs as inside a bubblewrap sandbox when the host
+ * process runs as root, no {@link BubblewrapSandboxConfig.uid} is set, and
+ * the host allows user namespaces.
+ */
+export const DEFAULT_BUBBLEWRAP_SANDBOX_UID = 1000;
+
+/**
+ * Group ID paired with {@link DEFAULT_BUBBLEWRAP_SANDBOX_UID}.
+ */
+export const DEFAULT_BUBBLEWRAP_SANDBOX_GID = 1000;
+
+/**
+ * Configuration for running the Claude Code process inside a
+ * [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) sandbox
+ * on the host. Linux only.
+ *
+ * Unlike the Docker sandbox, the SDK keeps running in the host process and
+ * only the Claude Code CLI subprocess is wrapped, so hooks, `canUseTool`,
+ * abort controllers, and other host-side callbacks keep working.
+ *
+ * The host filesystem is visible read-only by default. `/tmp` and `HOME`
+ * are private tmpfs mounts, and the agent gets its own PID, IPC, and UTS
+ * namespaces with all capabilities dropped. `CLAUDE_CODE_BUBBLEWRAP=1` is
+ * set inside the sandbox only.
+ *
+ * All fields except {@link BubblewrapSandboxConfig.type} are optional.
+ */
+export type BubblewrapSandboxConfig = {
+  /** Discriminant identifying this configuration as a bubblewrap sandbox. */
+  type: 'bubblewrap';
+  /**
+   * Host paths bound read-write at the same location inside the sandbox.
+   * Relative paths resolve against the run's `cwd`. Nothing is writable by
+   * default, including the working directory.
+   */
+  readWrite?: string[];
+  /**
+   * Host paths bound read-only at the same location. Useful to lock a
+   * subpath of a `readWrite` entry (for example `<repo>/.git`) or to
+   * re-expose a path under the private `/tmp`.
+   */
+  readOnly?: string[];
+  /**
+   * Host paths hidden from the agent. Directories are replaced with an
+   * empty read-only tmpfs. Files and sockets are covered with `/dev/null`,
+   * so opening them fails. Paths that do not exist when the run starts are
+   * skipped.
+   *
+   * Use this for credentials that would otherwise be visible through the
+   * read-only root, such as a mounted GitHub App key, an identity socket
+   * directory, or root's home. Unlike the other array fields, per-run
+   * masks are added to the runner-level masks rather than replacing them.
+   */
+  mask?: string[];
+  /**
+   * Host directory bound read-write and used as `HOME` and the parent of
+   * `CLAUDE_CONFIG_DIR`. Set it to keep Claude config and sessions between
+   * runs. Defaults to a fresh tmpfs at {@link DEFAULT_BUBBLEWRAP_SANDBOX_HOME}.
+   */
+  home?: string;
+  /**
+   * User ID inside the sandbox. Setting `uid` or `gid` requires the host to
+   * allow user namespaces (`--unshare-user`); the run fails otherwise.
+   *
+   * When unset and the host runs as root, the agent runs as
+   * {@link DEFAULT_BUBBLEWRAP_SANDBOX_UID} if user namespaces are available
+   * and as root with no capabilities if they are not. When unset and the
+   * host is not root, the agent keeps the host user ID.
+   */
+  uid?: number;
+  /** Group ID inside the sandbox. Defaults to `uid` when only `uid` is set. */
+  gid?: number;
+  /**
+   * When `true` (the default), the sandbox shares the host network so the
+   * agent can reach the model API and loopback services. `false` adds
+   * `--unshare-net`, which leaves only an isolated loopback interface.
+   */
+  shareNetwork?: boolean;
+  /**
+   * Extra `bwrap` arguments inserted after the generated mounts and before
+   * the command. An escape hatch: entries are not validated and can weaken
+   * the sandbox.
+   */
+  extraArgs?: string[];
+  /** Path to the `bwrap` binary. Defaults to `bwrap` on `PATH`. */
+  bwrapPath?: string;
+};
+
+/**
+ * Union of all supported sandbox configurations, discriminated on `type`.
+ *
+ * Custom runtimes cannot be added without changing core runner types.
+ */
+export type SandboxConfig = DockerSandboxConfig | BubblewrapSandboxConfig;

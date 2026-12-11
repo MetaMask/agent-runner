@@ -18,6 +18,7 @@ export type {
   ScoreEntry,
 } from './judge/types.js';
 export type {
+  BubblewrapSandboxConfig,
   DockerSandboxBridgeConfig,
   DockerSandboxCleanupPolicy,
   DockerSandboxConfig,
@@ -230,7 +231,7 @@ export type RunConfig<
    * should treat the field as unsupported and surface a configuration
    * error to the caller.
    *
-   * The runner currently only supports Docker sandboxes.
+   * The runner supports Docker and bubblewrap sandboxes.
    */
   sandbox?: SandboxConfig;
 };
@@ -257,7 +258,7 @@ export type RunStructuredConfig<TOptions extends object = ClaudeQueryOptions> =
 /**
  * Optional capability descriptor advertised by a provider adapter.
  *
- * The runner currently only supports Docker sandboxes. The
+ * The runner supports Docker and bubblewrap sandboxes. The
  * `sandboxes` array is used for validation, not for registering custom
  * sandbox runtimes. Adapters cannot introduce new sandbox types without
  * changes to the runner core.
@@ -267,9 +268,9 @@ export type ProviderAdapterCapabilities = {
    * Sandbox runtimes the adapter can execute. The runner uses this to
    * guard against passing an unsupported sandbox to the adapter.
    *
-   * Because the runner only supports Docker sandboxes today,
-   * this list is effectively limited to `['docker']`. It validates
-   * compatibility rather than enabling extensibility.
+   * The list is limited to the built-in types (`'docker'` and
+   * `'bubblewrap'`). It validates compatibility rather than enabling
+   * extensibility.
    */
   sandboxes?: readonly SandboxConfig['type'][];
 };
@@ -413,7 +414,7 @@ export type AgentRunnerConfig<
    * to explicitly disable sandboxing at the runner level; individual runs
    * may still opt in by supplying {@link AgentRunOptions.sandbox}.
    *
-   * The runner currently only supports Docker sandboxes.
+   * The runner supports Docker and bubblewrap sandboxes.
    */
   sandbox?: SandboxConfig | false;
 };
@@ -458,7 +459,7 @@ export type AgentRunOptions<
    * Pass `false` to disable sandboxing for this run even when the runner
    * declares a default sandbox.
    *
-   * The runner currently only supports Docker sandboxes.
+   * The runner supports Docker and bubblewrap sandboxes.
    */
   sandbox?: SandboxConfig | false;
 };

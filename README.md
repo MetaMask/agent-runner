@@ -358,6 +358,7 @@ The error classes form a hierarchy rooted at `AgentRunnerError`:
 - **`JudgeError`** — thrown when an LLM-as-a-judge evaluation fails (invalid config, parse failure, non-success termination, or `onMessage` callback error).
 - **`SandboxConfigurationError`** — invalid sandbox config (unknown `type`, missing required field).
 - **`DockerSandboxError`** — Docker runtime failure (image pull, container start, exec, copy, or cleanup).
+- **`BubblewrapSandboxError`** — the bubblewrap sandbox could not start (`bwrap` missing or failing). The run never falls back to an unwrapped process.
 - **`DockerSandboxProtocolError`** — invalid frame received over the in-container bridge protocol. Subclass of `DockerSandboxError`.
 
 The run loop catches all errors and returns them in the result rather than throwing, so callers always get a partial result with `isPartial: true` and `error` populated.
@@ -437,8 +438,8 @@ const result = await runner.runAgent({
 | `cleanup`          | `'always' \| 'on-success' \| 'never'` | When to remove the container. Defaults to `'always'`. `'on-success'` keeps the container unless the run completed with a successful result.              |
 | `bridge`           | `DockerSandboxBridgeConfig`           | Bridge runtime options: `install`, `nodeCommand`, `npmCommand`, `sdkVersion`. Defaults install the host's installed Claude Agent SDK version on the fly. |
 
-`SandboxConfig` is a discriminated union on `type`; today only `'docker'`
-is supported but the surface is reserved for future runtimes.
+`SandboxConfig` is a discriminated union on `type`: `'docker'` or
+`'bubblewrap'` (see [Bubblewrap sandbox](#bubblewrap-sandbox)).
 
 ### Docker defaults
 
@@ -567,6 +568,128 @@ createAgentRunner({
   against a working Docker daemon, use:
   `RUN_DOCKER_TESTS=1 yarn vitest run src/sandbox/docker/integration.test.ts`.
 
+## Bubblewrap sandbox
+
+The Claude adapter can also run the Claude Code CLI inside a
+[bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) sandbox on
+the host. Use it on Linux hosts that run as root, for example privileged
+Kubernetes worker pods. Claude Code refuses `permissionMode:
+'bypassPermissions'` as root unless it runs in a sandbox. Inside this sandbox
+it sees `CLAUDE_CODE_BUBBLEWRAP=1` and accepts the mode.
+
+Unlike the Docker sandbox, the SDK stays in the host process. Only the CLI
+subprocess is wrapped, through the SDK's `spawnClaudeCodeProcess` option. So
+`hooks`, `canUseTool`, `abortController`, `stderr`, and other host-side
+callbacks keep working unchanged.
+
+```ts
+import { createAgentRunner } from '@metamask/agent-runner';
+
+const runner = createAgentRunner({
+  sandbox: {
+    type: 'bubblewrap',
+    readWrite: ['/workspace/repo'],
+    readOnly: ['/workspace/repo/.git'],
+    mask: ['/root', '/var/run/secrets', '/etc/github-app'],
+  },
+});
+
+const result = await runner.runAgent({
+  prompt: 'Run the test suite and fix failures.',
+  options: {
+    cwd: '/workspace/repo',
+    permissionMode: 'bypassPermissions',
+    allowDangerouslySkipPermissions: true,
+    env: {
+      PATH: process.env.PATH,
+      ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+    },
+    hooks: { PreToolUse: [{ hooks: [checkToolUse] }] },
+  },
+});
+```
+
+### `BubblewrapSandboxConfig`
+
+| Field          | Type           | Description                                                                                                                                                                                      |
+| -------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `type`         | `'bubblewrap'` | Discriminant identifying the sandbox runtime.                                                                                                                                                    |
+| `readWrite`    | `string[]`     | Host paths bound read-write at the same path. Relative paths resolve against `options.cwd`. Nothing is writable by default, including `cwd`.                                                     |
+| `readOnly`     | `string[]`     | Host paths bound read-only. Use it to lock a subpath of a `readWrite` entry, or to expose a path under `/tmp`.                                                                                   |
+| `mask`         | `string[]`     | Host paths to hide. Directories become an empty read-only tmpfs. Files and sockets are covered with `/dev/null`, so opening them fails. Paths that do not exist when the run starts are skipped. |
+| `home`         | `string`       | Host directory bound read-write and used as `HOME` (and `CLAUDE_CONFIG_DIR=$HOME/.claude`). Defaults to a fresh tmpfs at `DEFAULT_BUBBLEWRAP_SANDBOX_HOME` (`/tmp/agent-home`).                  |
+| `uid` / `gid`  | `number`       | IDs inside the sandbox. Setting either requires user namespaces (`--unshare-user`); the run fails if the host does not allow them. When only one is set, the other uses the same value.          |
+| `shareNetwork` | `boolean`      | Defaults to `true` so the agent can reach the model API and loopback services. `false` adds `--unshare-net`.                                                                                     |
+| `extraArgs`    | `string[]`     | Extra `bwrap` arguments inserted after the generated mounts. Not validated.                                                                                                                      |
+| `bwrapPath`    | `string`       | Path to `bwrap`. Defaults to `bwrap` on `PATH`.                                                                                                                                                  |
+
+### What the sandbox always does
+
+- `--die-with-parent` and `--new-session`.
+- `--unshare-pid --unshare-ipc --unshare-uts` with a fresh `--proc /proc`.
+  The agent cannot see or read other processes' environment or memory.
+- A minimal `--dev /dev`, and `--cap-drop ALL`.
+- `/` bound read-only. `/tmp` and `HOME` are private tmpfs mounts.
+- `CLAUDE_CODE_BUBBLEWRAP=1`, `HOME`, and `CLAUDE_CONFIG_DIR` are set with
+  `--setenv` inside the sandbox only. The host process environment and the
+  env object the SDK passes are not changed.
+- The Claude Code executable that the SDK resolved is bound read-only so it
+  stays readable. If a mask hides it, the run fails.
+
+### User mapping
+
+- `uid`/`gid` set: the sandbox uses a user namespace with those IDs, or
+  fails.
+- Host runs as root and no IDs are set: the agent runs as
+  `DEFAULT_BUBBLEWRAP_SANDBOX_UID`/`GID` (1000) in a user namespace when the
+  host allows it. Otherwise it runs as root with all capabilities dropped.
+- Host is not root and no IDs are set: the agent keeps the host user.
+
+The user namespace maps the sandbox user back to the host user. It changes
+the IDs the agent sees, not which host files it can read. Use `mask` for
+credentials.
+
+### Fail closed
+
+Before the query starts, the adapter runs `bwrap` once with the full sandbox
+arguments. If `bwrap` is missing, cannot create the namespaces, or a
+configured path does not exist, the run fails with `BubblewrapSandboxError`
+or `SandboxConfigurationError`. A `bwrap` setup error at spawn time is also
+reported as `BubblewrapSandboxError`. The runner never falls back to an
+unwrapped process.
+
+### Per-run override
+
+The same rules as Docker apply. Scalars and array fields replace the
+runner-level values. `mask` is the exception: per-run masks are added to the
+runner-level masks, so a run cannot unmask a path the runner hides. If the
+per-run sandbox has a different `type`, it replaces the default entirely.
+`sandbox: false` disables it.
+
+### Requirements and caveats
+
+- Linux only. On other platforms, config resolution throws
+  `SandboxConfigurationError`.
+- Supported only by the Claude adapter. The pi adapter rejects it.
+- `bwrap` must be installed. In containers, creating namespaces usually
+  needs a privileged pod or a seccomp/AppArmor profile that allows
+  `unshare` and `mount`.
+- Pass an explicit `options.env`. Without one, the SDK forwards the whole
+  host `process.env` into the sandbox.
+- Do not combine it with `options.spawnClaudeCodeProcess`; the adapter
+  rejects that.
+- With the default private `HOME`, Claude config, credentials stored in
+  `~/.claude`, and session transcripts do not survive the run, so `resume`
+  across runs needs `home`. Authenticate with `ANTHROPIC_API_KEY` or
+  `CLAUDE_CODE_OAUTH_TOKEN` in `options.env`.
+- Files that the SDK or tools put in the host `/tmp` are not visible inside.
+  Add such paths to `readOnly` or `readWrite`.
+- Claude Code's own `sandbox` setting may try to start a nested `bwrap`.
+  Hosts that block nested user namespaces need that setting off.
+- The integration test is skipped by default. To run it on Linux with
+  bubblewrap installed:
+  `RUN_BUBBLEWRAP_TESTS=1 yarn vitest run src/sandbox/bubblewrap/integration.test.ts --coverage.enabled=false`.
+
 ## API
 
 ### `createAgentRunner(config?)`
@@ -686,6 +809,7 @@ import {
   SandboxConfigurationError,
   DockerSandboxError,
   DockerSandboxProtocolError,
+  BubblewrapSandboxError,
 } from '@metamask/agent-runner';
 ```
 
@@ -699,6 +823,7 @@ import type {
   AgentRunTelemetryAttributes,
   AgentRunner,
   AgentRunnerConfig,
+  BubblewrapSandboxConfig,
   DockerSandboxBridgeConfig,
   DockerSandboxCleanupPolicy,
   DockerSandboxConfig,
