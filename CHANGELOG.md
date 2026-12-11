@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add a `bubblewrap` sandbox type for the Claude adapter. It runs the Claude Code CLI inside `bwrap` on Linux through the SDK `spawnClaudeCodeProcess` option, so host-side hooks, `canUseTool`, and abort handling keep working. Claude Code accepts `bypassPermissions` when the host runs as root.
+  - Read-only host filesystem by default, with `readWrite`, `readOnly`, and `mask` paths, a private `/tmp` and `HOME`, PID/IPC/UTS namespaces, `--cap-drop ALL`, and `CLAUDE_CODE_BUBBLEWRAP=1` set only inside the sandbox.
+  - Fails closed with the new `BubblewrapSandboxError` when `bwrap` is missing or cannot start the sandbox.
+  - Exports `BubblewrapSandboxConfig`, `BubblewrapSandboxError`, and `DEFAULT_BUBBLEWRAP_SANDBOX_HOME`/`_UID`/`_GID`.
+
+### Changed
+
+- **Breaking for code that reads Docker fields from `SandboxConfig`:** `SandboxConfig` is now `DockerSandboxConfig | BubblewrapSandboxConfig`. Narrow on `type === 'docker'` before reading Docker-only fields such as `env`.
+- The pi adapter rejects non-Docker sandboxes with `SandboxConfigurationError`.
+
 ## [0.4.0]
 
 ### Added
