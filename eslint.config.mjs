@@ -37,6 +37,11 @@ const config = createConfig([
   },
 
   {
+    files: ['scripts/**/*.mjs'],
+    extends: nodejs,
+  },
+
+  {
     files: ['**/*.js', '**/*.cjs'],
     extends: nodejs,
 

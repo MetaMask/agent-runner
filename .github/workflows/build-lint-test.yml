@@ -106,11 +106,15 @@ jobs:
         with:
           is-high-risk-environment: false
           node-version: ${{ matrix.node-version }}
+      # Avoid releases whose exactly pinned platform binaries are still inside
+      # the npm age gate. Yarn would select them and then fail with YN0016.
+      - name: Pin releases with complete platform binaries
+        run: node scripts/pin-complete-releases.mjs
       - name: Install dependencies via Yarn
         run: rm yarn.lock && YARN_ENABLE_IMMUTABLE_INSTALLS=false yarn
       - run: yarn test
-      - name: Restore lockfile
-        run: git restore yarn.lock
+      - name: Restore lockfile and package.json
+        run: git restore yarn.lock package.json
       - name: Require clean working directory
         shell: bash
         run: |
