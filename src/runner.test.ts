@@ -507,6 +507,22 @@ describe('createAgentRunner', () => {
       expect(result.isPartial).toBe(true);
       expect(result.error).toBeInstanceOf(SandboxConfigurationError);
     });
+
+    it('rejects a bubblewrap sandbox for a Docker-only adapter', async () => {
+      const { adapter, runCalls } = createSandboxAdapter();
+      const runner = createAgentRunner({ adapter });
+
+      const result = await runner.runAgent({
+        prompt: 'should fail',
+        sandbox: { type: 'bubblewrap' },
+      });
+
+      expect(runCalls).toHaveLength(0);
+      expect(result.error).toBeInstanceOf(SandboxConfigurationError);
+      expect(result.error?.message).toMatch(
+        /does not support sandbox type `bubblewrap`|only supported on Linux/u,
+      );
+    });
   });
 
   it('wraps non-Error values thrown by adapter in AgentRunnerError', async () => {

@@ -96,6 +96,24 @@ export class DockerSandboxError extends AgentRunnerError {
 }
 
 /**
+ * Thrown when the bubblewrap sandbox cannot be started, for example when
+ * `bwrap` is missing or fails to set up the sandbox. The runner never
+ * falls back to running the agent outside the sandbox.
+ */
+export class BubblewrapSandboxError extends AgentRunnerError {
+  /**
+   * Creates a BubblewrapSandboxError.
+   *
+   * @param message - The error message.
+   * @param options - Standard error options.
+   */
+  public constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'BubblewrapSandboxError';
+  }
+}
+
+/**
  * Thrown when the host/sandbox bridge protocol is violated (e.g. an
  * unexpected frame is received or a frame fails to decode).
  */

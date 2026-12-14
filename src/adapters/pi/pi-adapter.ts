@@ -2,6 +2,7 @@ import {
   createCredentialScrubber,
   scrubCredentials,
 } from '../../credential-redactor.js';
+import { SandboxConfigurationError } from '../../errors.js';
 import { runDockerBridge } from '../../sandbox/docker/bridge.js';
 import { createDefaultDockerCommandRunner } from '../../sandbox/docker/command-runner.js';
 import { createDockerSandbox } from '../../sandbox/docker/lifecycle.js';
@@ -81,7 +82,7 @@ async function* runPi(
 ): AsyncGenerator<AgentMessage> {
   const scrub = createCredentialScrubber({
     ...process.env,
-    ...config.sandbox?.env,
+    ...(config.sandbox?.type === 'docker' ? config.sandbox.env : undefined),
   });
   try {
     config.signal?.throwIfAborted();
@@ -96,6 +97,11 @@ async function* runPi(
         config.signal,
       );
       return;
+    }
+    if (config.sandbox.type !== 'docker') {
+      throw new SandboxConfigurationError(
+        `Provider adapter \`pi\` does not support sandbox type \`${config.sandbox.type}\`.`,
+      );
     }
     const normalized = normalizeDockerSandboxConfig(
       {

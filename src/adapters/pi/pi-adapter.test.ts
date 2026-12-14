@@ -321,6 +321,22 @@ describe('pi adapter', () => {
       });
       expect(failed.error?.message).toBe('[REDACTED] leaked');
     });
+    it('rejects a bubblewrap sandbox passed to structured runs', async () => {
+      const adapter = createPiAdapter();
+      const messages = adapter.runStructured?.({
+        prompt: 'judge',
+        systemPrompt: 'rubric',
+        schema: {},
+        options: { model: 'test' },
+        sandbox: { type: 'bubblewrap' },
+      });
+      const iterator = messages?.[Symbol.asyncIterator]();
+
+      await expect(iterator?.next()).rejects.toThrow(
+        'Provider adapter `pi` does not support sandbox type `bubblewrap`.',
+      );
+      expect(mocks.create).not.toHaveBeenCalled();
+    });
     it('rejects unsupported options before creating a container', async () => {
       const result = await setup().runAgent({
         prompt: 'hi',
