@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- chore: upgrade @anthropic-ai/claude-agent-sdk to ^0.3.341
+- chore: upgrade @anthropic-ai/claude-agent-sdk to ^0.3.341 ([#41](https://github.com/MetaMask/agent-runner/pull/41))
 
 ## [0.4.0]
 
