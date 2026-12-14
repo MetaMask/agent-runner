@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- chore: upgrade @anthropic-ai/claude-agent-sdk to ^0.3.341
+
 ## [0.4.0]
 
 ### Added
