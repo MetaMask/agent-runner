@@ -9,16 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.5.0]
 
-### Uncategorized
-
-- chore: migrate to action-npm-publish v8 ([#39](https://github.com/MetaMask/agent-runner/pull/39))
-- chore!: drop Node.js 22 support and use 24.x/26.x in CI
-- chore: require December 2026 Node.js security releases
-- chore: add Node.js 26 support
-
 ### Changed
 
 - chore: upgrade @anthropic-ai/claude-agent-sdk to ^0.3.341 ([#41](https://github.com/MetaMask/agent-runner/pull/41))
+- chore: migrate to action-npm-publish v8 ([#39](https://github.com/MetaMask/agent-runner/pull/39))
+- chore: drop Node.js 22 support and use 24.x/26.x in CI
 
 ## [0.4.0]
 
