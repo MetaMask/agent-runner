@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0]
+
 ### Changed
 
 - chore: upgrade @anthropic-ai/claude-agent-sdk to ^0.3.341 ([#41](https://github.com/MetaMask/agent-runner/pull/41))
+- chore: migrate to action-npm-publish v8 ([#39](https://github.com/MetaMask/agent-runner/pull/39))
+- chore: drop Node.js 22 support and use 24.x/26.x in CI
 
 ## [0.4.0]
 
@@ -91,7 +95,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - fix: cleanup unused publish docs ([#8](https://github.com/MetaMask/agent-runner/pull/8))
 
-[Unreleased]: https://github.com/MetaMask/agent-runner/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/MetaMask/agent-runner/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/MetaMask/agent-runner/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/MetaMask/agent-runner/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/MetaMask/agent-runner/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/MetaMask/agent-runner/compare/v0.2.0...v0.3.0
